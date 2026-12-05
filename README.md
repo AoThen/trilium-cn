@@ -106,6 +106,14 @@ Open http://127.0.0.1:8080 in your browser to access the server page.
 
 Your note data will be in the same directory of the docker-compose.yml file.
 
+## Building the server image from source
+
+The server image is built from the `trilium-plus` submodule (v0.64.2) by the GitHub Actions workflow. It applies the Chinese translation to the source tree, builds the image directly from source and publishes only the Linux/amd64 server image to `ghcr.io/aothen/trilium-cn:latest`. The workflow runs on `v*` tags or on manual dispatch.
+
+To upgrade the upstream version, update the submodule pointer and adjust the translation entries if needed, then trigger the workflow.
+
+After a local translation run, restore the tree with `git -C trilium-plus checkout . && git -C trilium-plus clean -fd && git checkout -- demo-cn.zip`.
+
 ---
 
 # 🌐 How to translate

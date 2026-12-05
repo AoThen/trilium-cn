@@ -9,6 +9,10 @@ import platform
 
 script_path = os.path.dirname(os.path.abspath(__file__))
 
+# 源码直建模式：CI 指定 trilium-plus 源码目录；留空则使用脚本同级的 trilium-plus
+# source-direct mode: CI sets the trilium-plus source dir; empty means the sibling folder
+TRILIUM_SRC_DIR = os.environ.get('TRILIUM_SRC_DIR', '')
+
 DEBUG = False
 # DEBUG = False
 

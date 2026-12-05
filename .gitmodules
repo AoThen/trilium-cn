@@ -1,0 +1,3 @@
+[submodule "trilium-plus"]
+	path = trilium-plus
+	url = https://github.com/Nriver/trilium-plus.git

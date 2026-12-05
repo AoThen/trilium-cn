@@ -1,0 +1,49 @@
+# 由 .github/workflows/docker.yml 构建，勿直接执行 docker build
+# !!! Don't try to build this Dockerfile directly, run it through the workflow !!!
+FROM node:24.22.3-alpine
+
+WORKDIR /usr/src/app
+
+COPY . .
+
+# 服务端不需要 Electron 二进制文件，避免下载
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+
+RUN set -x \
+    && apk add --no-cache --virtual .build-dependencies \
+        autoconf \
+        automake \
+        g++ \
+        gcc \
+        libtool \
+        make \
+        nasm \
+        libpng-dev \
+        python3 \
+    && npm install -g pnpm@11.28.4 \
+    && pnpm install --frozen-lockfile \
+    && apk del .build-dependencies \
+    && pnpm run webpack \
+    && pnpm prune --prod \
+    && test -s src/public/app-dist/excalidraw.js \
+    && test -s node_modules/@excalidraw/excalidraw/dist/prod/index.css \
+    && cp src/public/app/share.js src/public/app-dist/. \
+    && cp -r src/public/app/doc_notes src/public/app-dist/. \
+    && rm -rf src/public/app
+
+# 中文手写字体替换 excalidraw 默认字体
+RUN test -s node_modules/@excalidraw/excalidraw/dist/prod/fonts/Virgil/Virgil-Regular.woff2 \
+    && cp font/muyao-shouxie.ttf \
+        node_modules/@excalidraw/excalidraw/dist/prod/fonts/Virgil/Virgil-Regular.woff2 \
+    && rm -rf font
+
+# 部分启动工具需要保留
+RUN apk add --no-cache su-exec shadow
+
+# 添加运行用户并设置数据卷权限
+RUN adduser -s /bin/false node; exit 0
+
+EXPOSE 8080
+CMD ["./start-docker.sh"]
+
+HEALTHCHECK --start-period=10s CMD exec su-exec node node docker_healthcheck.js

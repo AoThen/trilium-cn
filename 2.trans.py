@@ -2,14 +2,28 @@ import argparse
 import os
 import re
 import shutil
+import subprocess
+import sys
 
-from settings import BASE_FOLDER, PATCH_FOLDER, TRANSLATOR_URL, LANG, ASAR_PATH, WEBPACK_PATH, NVM_BIN
-from translations import translation_dict
+from settings import (
+    ASAR_PATH,
+    BASE_FOLDER,
+    LANG,
+    NVM_BIN,
+    PATCH_FOLDER,
+    TRANSLATOR_URL,
+    TRILIUM_SRC_DIR,
+    WEBPACK_PATH,
+)
+from translations_cn import translation_dict
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description='应用 Trilium 中文翻译并重新编译前端')
     parser.add_argument('-y', '--yes', action='store_true', help='自动确认所有交互提示')
+    parser.add_argument(
+        '--source-only', action='store_true', help='仅翻译源码并准备资源，交给构建流程编译'
+    )
     return parser.parse_args()
 
 
@@ -17,17 +31,25 @@ args = parse_args()
 
 script_path = os.path.dirname(os.path.abspath(__file__))
 
-BASE_PATH = f'{BASE_FOLDER}trilium-src/'
-CLIENT_PATH = f'{BASE_FOLDER}trilium-linux-x64/'
+SOURCE_ONLY = args.source_only
+
+if SOURCE_ONLY:
+    src_root = os.path.abspath(TRILIUM_SRC_DIR or os.path.join(script_path, 'trilium-plus'))
+    BASE_PATH = os.path.join(src_root, '')
+    CLIENT_PATH = BASE_PATH
+    TARGET_PATH = BASE_PATH
+else:
+    BASE_PATH = f'{BASE_FOLDER}trilium-src/'
+    CLIENT_PATH = f'{BASE_FOLDER}trilium-linux-x64/'
+    TARGET_PATH = f'{CLIENT_PATH}resources/app/'
+
 PATCH_FOLDER = PATCH_FOLDER
 
-TARGET_PATH = f'{CLIENT_PATH}resources/app/'
 os.chdir(BASE_PATH)
 
 TRANSLATOR_LABEL = translation_dict['translator']
 
-if not os.path.exists(f'{TARGET_PATH}src/public/'):
-    import subprocess
+if not SOURCE_ONLY and not os.path.exists(f'{TARGET_PATH}src/public/'):
     resources_dir = os.path.join(CLIENT_PATH, 'resources')
     subprocess.run([ASAR_PATH, 'extract', 'app.asar', './app/'], cwd=resources_dir)
 # 是否要翻译属性标签(可能会影响代码, 小心使用)
@@ -51,7 +73,6 @@ missing_files = []
 used_translations = [
     'translator',
 ]
-unused_translations = []
 missing_translations = []
 
 
@@ -88,6 +109,103 @@ def replace_in_file(file_path, translation, base_path=BASE_PATH):
 
     with open(file_full_path, 'w') as f:
         f.write(content)
+
+
+def patch_ckeditor(src_path, dest_path):
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    if os.path.abspath(src_path) != os.path.abspath(dest_path):
+        shutil.copy(src_path, dest_path)
+    with open(dest_path, 'r') as f:
+        content = f.read()
+
+    # ckeditor 代码块通过中文的 · 触发
+    target_element = '/^```$/'
+    new_element = '/^(```|···|｀｀｀)$/'
+    if target_element in content:
+        content = content.replace(target_element, new_element)
+
+    # ckeditor 引用通过中文的 》 触发
+    target_element = '/^>\\s$/'
+    new_element = '/^(>|》)\\s$/'
+    if target_element in content:
+        content = content.replace(target_element, new_element)
+
+    # ckeditor 待办列表通过中文的 【 】 触发
+    target_element = r'/^\[\s?\]\s$/'
+    new_element = r'/^(?:\[\s?\]|【\s?】)\s$/'
+    if target_element in content:
+        content = content.replace(target_element, new_element)
+    else:
+        print('WARNING: ckeditor todoList autoformat patch not applied, pattern not found.')
+
+    # ckeditor 已完成待办列表通过中文的 【x】 触发
+    target_element = r'/^\[\s?x\s?\]\s$/'
+    new_element = r'/^(?:\[\s?x\s?\]|【\s?[xXｘＸ]\s?】)\s$/'
+    if target_element in content:
+        content = content.replace(target_element, new_element)
+    else:
+        print('WARNING: ckeditor checkTodoList autoformat patch not applied, pattern not found.')
+
+    with open(dest_path, 'w') as f:
+        f.write(content)
+
+
+def print_summary():
+    print('=====================================')
+    if missing_files:
+        print('missing_files! \n')
+        for x in missing_files:
+            print(x)
+    else:
+        print('no missing file, good!')
+    print('=====================================')
+    unused = [key for key in translation_dict if key and key not in used_translations]
+    if unused:
+        print('unused_translations! \n')
+        for x in unused:
+            print(x)
+    else:
+        print('no unused translation, good!')
+    print('=====================================')
+    if missing_translations:
+        print('missing_translations! \n')
+        for x in missing_translations:
+            print(x)
+    else:
+        print('no missing translation, good!')
+    print('=====================================')
+    if not SOURCE_ONLY:
+        try:
+            shutil.rmtree(os.path.expanduser('~/.config/Trilium Notes/'))
+        except Exception:
+            pass
+    print('finished!')
+
+
+def prepare_source_resources(src_root):
+    patch_ckeditor(
+        os.path.join(src_root, 'libraries/ckeditor/ckeditor.js'),
+        os.path.join(src_root, 'libraries/ckeditor/ckeditor.js'),
+    )
+
+    font_dest = os.path.join(src_root, 'font/muyao-shouxie.ttf')
+    os.makedirs(os.path.dirname(font_dest), exist_ok=True)
+    shutil.copy(os.path.join(script_path, 'font/muyao-shouxie.ttf'), font_dest)
+
+    if LANG == 'cn':
+        demo_zip = os.path.join(script_path, 'demo-cn.zip')
+        if os.path.exists(demo_zip):
+            os.remove(demo_zip)
+        overwrite_flag = '-y ' if args.yes else ''
+        subprocess.run(
+            f'cd demo-cn && 7z -scsutf-8 a {overwrite_flag}demo-cn.zip ./* && mv demo-cn.zip ../',
+            shell=True,
+            cwd=script_path,
+            check=True,
+        )
+        demo_dest = os.path.join(src_root, 'db/demo.zip')
+        os.makedirs(os.path.dirname(demo_dest), exist_ok=True)
+        shutil.copy(demo_zip, demo_dest)
 
 
 # 关于页面添加翻译者信息
@@ -3314,6 +3432,12 @@ else:
     with open(file_full_path, 'w') as f:
         f.write(content)
 
+if SOURCE_ONLY:
+    print('source-only mode: preparing translated source tree...')
+    prepare_source_resources(BASE_PATH)
+    print_summary()
+    sys.exit(0)
+
 # 应用补丁
 # apply patch
 print(f'switch to dir: {BASE_PATH}')
@@ -3386,54 +3510,21 @@ shutil.copytree(f'{CLIENT_PATH}resources/app/src/routes/', f'{PATCH_FOLDER}/src/
 # ckeditor
 src_path = f'{CLIENT_PATH}resources/app/libraries/ckeditor/ckeditor.js'
 dest_path = f'{PATCH_FOLDER}/libraries/ckeditor/ckeditor.js'
-os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-shutil.copy(src_path, dest_path)
-with open(dest_path, 'r') as f:
-    content = f.read()
-
-    # ckeditor 代码块通过中文的 · 触发
-    # ckeditor code block trigger by chinese ·
-    target_element = '/^```$/'
-    new_element = '/^(```|···|｀｀｀)$/'
-    if target_element in content:
-        content = content.replace(target_element, new_element)
-
-    # ckeditor 引用通过中文的 》 触发
-    # ckeditor block quote trigger by chinese 》
-    target_element = '/^>\\s$/'
-    new_element = '/^(>|》)\\s$/'
-    if target_element in content:
-        content = content.replace(target_element, new_element)
-
-    # ckeditor 待办列表通过中文的 【 】 触发
-    # ckeditor todo list trigger by chinese 【 】
-    target_element = r'/^\[\s?\]\s$/'
-    new_element = r'/^(?:\[\s?\]|【\s?】)\s$/'
-    if target_element in content:
-        content = content.replace(target_element, new_element)
-    else:
-        print('WARNING: ckeditor todoList autoformat patch not applied, pattern not found.')
-
-    # ckeditor 已完成待办列表通过中文的 【x】 触发
-    # ckeditor checked todo list trigger by chinese 【x】
-    target_element = r'/^\[\s?x\s?\]\s$/'
-    new_element = r'/^(?:\[\s?x\s?\]|【\s?[xXｘＸ]\s?】)\s$/'
-    if target_element in content:
-        content = content.replace(target_element, new_element)
-    else:
-        print('WARNING: ckeditor checkTodoList autoformat patch not applied, pattern not found.')
-
-with open(dest_path, 'w') as f:
-    f.write(content)
+patch_ckeditor(src_path, dest_path)
 
 # excalidraw 自定义字体
 # excalidraw custom font
 src_path = f'{script_path}/font/muyao-shouxie.ttf'
-dest_path = (
-    f'{PATCH_FOLDER}/node_modules/@excalidraw/excalidraw/dist/excalidraw-assets/Virgil.woff2'
-)
-os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-shutil.copy(src_path, dest_path)
+font_root = f'{PATCH_FOLDER}/node_modules/@excalidraw/excalidraw/dist'
+for dest_path in (
+    f'{font_root}/prod/fonts/Virgil/Virgil-Regular.woff2',
+    f'{font_root}/excalidraw-assets/Virgil.woff2',
+):
+    if os.path.isdir(os.path.dirname(dest_path)):
+        shutil.copy(src_path, dest_path)
+        break
+else:
+    print('WARNING: excalidraw font path not found, custom font not applied.')
 
 if LANG == 'cn':
     # 内置文档
@@ -3449,35 +3540,4 @@ if LANG == 'cn':
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
     shutil.copy(src_path, dest_path)
 
-print('=====================================')
-if missing_files:
-    print('missing_files! \n')
-    for x in missing_files:
-        print(x)
-else:
-    print('no missing file, good!')
-print('=====================================')
-unused_translations = [key for key in translation_dict if key and key not in used_translations]
-if unused_translations:
-    print('unused_translations! \n')
-    for x in unused_translations:
-        print(x)
-else:
-    print('no unused translation, good!')
-print('=====================================')
-if missing_translations:
-    print('missing_translations! \n')
-    for x in missing_translations:
-        print(x)
-else:
-    print('no missing translation, good!')
-print('=====================================')
-
-# 尝试删除electron的缓存, 避免代码修改不生效的问题
-# try delete electron cache, avoid code change does not take effect
-try:
-    shutil.rmtree(os.path.expanduser('~/.config/Trilium Notes/'))
-except:
-    pass
-
-print('finished!')
+print_summary()
