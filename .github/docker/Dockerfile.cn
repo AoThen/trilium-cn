@@ -29,7 +29,13 @@ RUN set -x \
     && test -s node_modules/@excalidraw/excalidraw/dist/prod/index.css \
     && cp src/public/app/share.js src/public/app-dist/. \
     && cp -r src/public/app/doc_notes src/public/app-dist/. \
-    && rm -rf src/public/app
+    && rm -rf src/public/app \
+    # 清理构建残留: 必须与构建在同一层内, 否则下层内容仍会被层保留
+    && rm -rf /root/.local/share/pnpm /root/.cache/pnpm /root/.npm \
+    && rm -rf .webpack-cache \
+    && rm -rf /usr/local/lib/node_modules/pnpm /usr/local/bin/pnpm /usr/local/bin/pnpx \
+    && find src/public/app-dist -name '*.map' -delete \
+    && rm -rf /tmp/*
 
 # 中文手写字体替换 excalidraw 默认字体
 RUN test -s node_modules/@excalidraw/excalidraw/dist/prod/fonts/Virgil/Virgil-Regular.woff2 \

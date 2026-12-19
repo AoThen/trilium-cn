@@ -66,6 +66,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: 报告镜像大小
+        continue-on-error: true
+        run: docker buildx imagetools inspect ghcr.io/${{ env.LOWER_NAME }}:latest
+
       - name: 清理未打标签的旧镜像版本
         uses: actions/delete-package-versions@v5
         with:
